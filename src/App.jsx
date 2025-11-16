@@ -80,7 +80,8 @@ function App() {
       await loadSummary();
     } catch (err) {
       console.error(err);
-      setStatus("Contribution failed: " + (err.shortMessage || err.message));
+      const reason = err?.reason || err?.shortMessage || err?.message || "unknown error";
+      setStatus("Contribution failed: " + reason);
     }
   }
 
@@ -90,18 +91,51 @@ function App() {
         alert("MetaMask is required.");
         return;
       }
-      setStatus("Withdrawing funds... wait for MetaMask.");
+      setStatus("Requesting withdraw... wait for MetaMask.");
       const provider = new ethers.BrowserProvider(window.ethereum);
       const signer = await provider.getSigner();
       const contract = getContract(signer);
+
       const tx = await contract.withdraw();
       setStatus("Withdraw tx sent. Hash: " + tx.hash);
-      await tx.wait();
-      setStatus("Withdraw successful! Tx hash: " + tx.hash);
+      const receipt = await tx.wait();
+
+      if (receipt.status === 1n || receipt.status === 1) {
+        setStatus("Withdraw successful! Tx hash: " + tx.hash);
+      } else {
+        setStatus("Withdraw failed on-chain (status 0). Tx hash: " + tx.hash);
+      }
+
       await loadSummary();
     } catch (err) {
       console.error(err);
-      setStatus("Withdraw failed: " + (err.shortMessage || err.message));
+
+      const hash =
+        err?.transaction?.hash ||
+        err?.receipt?.transactionHash ||
+        err?.transactionHash ||
+        err?.info?.transactionHash ||
+        err?.info?.receipt?.transactionHash ||
+        "";
+
+      const reason =
+        err?.reason ||
+        err?.shortMessage ||
+        err?.info?.error?.message ||
+        err?.message ||
+        "unknown error";
+
+      // Tie message to your security explanation: onlyOwner + goalReached
+      if (hash) {
+        setStatus(
+          `Withdraw blocked by security checks. Tx hash: ${hash}. The contract uses require() conditions so that only the owner can withdraw, and only after the funding goal is reached. EVM revert reason: ${reason}.`
+        );
+      } else {
+        setStatus(
+          "Withdraw blocked by security checks before broadcast. The contract requires goalReached to be true and msg.sender to be the owner before funds can be withdrawn. Reason: " +
+            reason
+        );
+      }
     }
   }
 
@@ -115,14 +149,18 @@ function App() {
       const provider = new ethers.BrowserProvider(window.ethereum);
       const signer = await provider.getSigner();
       const contract = getContract(signer);
+
+      // Force on-chain tx so revert is visible on Etherscan for the report
       const tx = await contract.refund({ gasLimit: 100000n });
       setStatus("Refund tx sent. Hash: " + tx.hash);
       const receipt = await tx.wait();
-      if (receipt.status === 1) {
+
+      if (receipt.status === 1n || receipt.status === 1) {
         setStatus("Refund successful! Tx hash: " + tx.hash);
       } else {
-        setStatus("Refund failed on-chain. Tx hash: " + tx.hash);
+        setStatus("Refund failed on-chain (status 0). Tx hash: " + tx.hash);
       }
+
       await loadSummary();
     } catch (err) {
       console.error(err);
@@ -144,10 +182,13 @@ function App() {
 
       if (hash) {
         setStatus(
-          `Refund tx reverted on-chain. Hash: ${hash}. Reason: ${reason}`
+          `Refund blocked by security checks. Tx hash: ${hash}. The contract only allows refunds after the campaign deadline has passed and if the goal was not reached. EVM revert reason: ${reason}.`
         );
       } else {
-        setStatus("Refund failed before broadcast: " + reason);
+        setStatus(
+          "Refund blocked by security checks before broadcast. Refunds are only allowed if the deadline has passed and the funding goal was not reached. Reason: " +
+            reason
+        );
       }
     }
   }
